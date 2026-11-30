@@ -1109,6 +1109,190 @@ const opustack: GatewayAdapter = {
   },
 };
 
+// --------------------------------------------------------------- ShinobiPay
+
+const SHINOBIPAY_BASE = "https://akwapayapi.onrender.com";
+
+/** The id ShinobiPay minted for a charge, as the payment row remembers it. */
+export const SHINOBIPAY_INTENT_KEY = "shinobipay_intent_id";
+
+type ShinobiAnswer = { status: number; json: Record<string, unknown> | null } | null;
+
+/** One create call. Null when their host did not answer in time. */
+async function shinobipayCreate(key: string, reference: string, body: string): Promise<ShinobiAnswer> {
+  try {
+    const res = await fetch(`${SHINOBIPAY_BASE}/v1/payment_intents`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${key}`,
+        "Content-Type": "application/json",
+        // Our reference, so a replayed create returns the first answer instead
+        // of ringing the handset a second time.
+        "Idempotency-Key": reference,
+      },
+      body,
+      cache: "no-store",
+      signal: AbortSignal.timeout(25_000),
+    });
+    return { status: res.status, json: (await res.json().catch(() => null)) as Record<string, unknown> | null };
+  } catch (err) {
+    console.error("[shinobipay] create did not answer", reference, err);
+    return null;
+  }
+}
+
+/**
+ * ShinobiPay: Ghana mobile money, approved on the handset.
+ *
+ * Four things in their API shape this adapter:
+ *
+ *   - Amounts are whole pesewas, in and out. GHS 200 goes out as 20000; a
+ *     decimal is refused with a 400.
+ *   - A charge can only be asked after by their intent id, never by our
+ *     reference, so the id is kept on the payment row. The webhook carries it
+ *     too, which is how a row that never got one is repaired.
+ *   - Every create needs an Idempotency-Key. Ours is the reference, and the
+ *     same key with the same body replays the stored answer, so a create that
+ *     went quiet is asked once more rather than given up on.
+ *   - `unknown` is a gateway that went quiet, not a refusal. The customer may
+ *     have been debited, so it stays pending here and is never re-charged.
+ *
+ * sk_test_ and sk_live_ keys share one host. The key decides the mode.
+ */
+const shinobipay: GatewayAdapter = {
+  id: "shinobipay",
+  label: "Mobile Money",
+  async start({ reference, amount, currency, phone, email, network }) {
+    const key = env("SHINOBIPAY_SECRET_KEY");
+    if (!key) return { ok: false, error: "Mobile money is not available right now" };
+
+    const body = JSON.stringify({
+      amount: Math.round(amount * 100),
+      currency: currency.toUpperCase(),
+      method: "mobile_money",
+      network: momoNetwork(network, phone),
+      customer: { phone: localGhanaNumber(phone), ...(email ? { email } : {}) },
+      reference,
+      description: `Deposit ${reference}`,
+      metadata: { reference },
+    });
+
+    let answer = await shinobipayCreate(key, reference, body);
+    // Silence or a 5xx says nothing about whether the prompt went out. The
+    // replay is safe by their idempotency rule and is the only way to learn
+    // the intent id without waiting for the webhook.
+    if (!answer || answer.status >= 500) answer = await shinobipayCreate(key, reference, body);
+
+    // Still nothing, or the first create is still in flight on their side
+    // (409). The handset may be ringing, so this goes to the poll and the
+    // webhook rather than being called a failure.
+    const inFlight =
+      answer?.status === 409 &&
+      !["duplicate_reference", "idempotency_key_reuse"].includes(
+        String((answer.json?.error as Record<string, unknown> | undefined)?.code ?? ""),
+      );
+    if (!answer || answer.status >= 500 || inFlight) {
+      console.error("[shinobipay] start unresolved", { reference, status: answer?.status ?? null });
+      return { ok: true, awaitingPrompt: true };
+    }
+
+    const { status, json } = answer;
+    const id = typeof json?.id === "string" ? json.id : null;
+    const metadata = id ? { [SHINOBIPAY_INTENT_KEY]: id } : undefined;
+
+    if (status >= 400 || !id) {
+      const error = (json?.error ?? {}) as Record<string, unknown>;
+      const code = String(error.code ?? "");
+      console.error("[shinobipay] start refused", { reference, status, code, message: error.message });
+
+      // A bad key, live mode not switched on, or a suspended account: the
+      // operator's to fix, not something the player did.
+      if (status === 401 || status === 403) {
+        return { ok: false, metadata, error: "Deposits are being set up. Please try again shortly." };
+      }
+      if (status === 429 || code === "provider_unavailable") {
+        return { ok: false, metadata, error: "The payment service is busy. Please try again in a minute." };
+      }
+      return {
+        ok: false,
+        metadata,
+        error:
+          code === "insufficient_funds"
+            ? "There is not enough money in that wallet."
+            : code === "invalid_number"
+              ? "That mobile money number could not be found. Check it and try again."
+              : code === "wrong_network"
+                ? "That number is not on the network you picked. Choose the right network and try again."
+                : code === "limit_exceeded"
+                  ? "That amount is over your mobile money limit. Try a smaller amount."
+                  : code === "customer_declined"
+                    ? "That payment was cancelled on your phone."
+                    : code === "customer_timeout"
+                      ? "The approval prompt expired. Try again and approve it on your phone."
+                      : "Could not start your payment. Please try again.",
+      };
+    }
+
+    const state = String(json?.status ?? "").toLowerCase();
+    if (state === "failed") {
+      console.error("[shinobipay] charge failed at create", { reference, id });
+      return { ok: false, metadata, error: "That payment did not go through. Try again." };
+    }
+
+    const next = (json?.next_action ?? {}) as Record<string, unknown>;
+    const nextType = String(next.type ?? "");
+    // Mobile money is normally a prompt. A redirect step is honoured if they
+    // answer with one; an OTP step has no screen of ours, so their hosted
+    // checkout finishes it.
+    const hosted =
+      nextType === "redirect" ? next.url : nextType === "submit_otp" ? json?.checkout_url : undefined;
+    const redirectUrl = typeof hosted === "string" && /^https:\/\//.test(hosted) ? hosted : undefined;
+
+    return { ok: true, metadata, redirectUrl, awaitingPrompt: !redirectUrl };
+  },
+
+  async status(reference, meta) {
+    const key = env("SHINOBIPAY_SECRET_KEY");
+    const id = meta?.[SHINOBIPAY_INTENT_KEY];
+    // Without their id there is nothing to ask about. The webhook brings it.
+    if (!key || typeof id !== "string" || !id) return { status: "pending" };
+
+    try {
+      const res = await fetch(`${SHINOBIPAY_BASE}/v1/payment_intents/${encodeURIComponent(id)}`, {
+        headers: { Authorization: `Bearer ${key}` },
+        cache: "no-store",
+        signal: AbortSignal.timeout(15_000),
+      });
+      // Rate limited, not found yet, or their host waking up: keep asking.
+      if (!res.ok) return { status: "pending" };
+
+      const json = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+
+      // The id on the row can arrive by webhook, so the intent it names has to
+      // be this deposit before its outcome is allowed to credit anything.
+      if (typeof json?.reference === "string" && json.reference !== reference) {
+        console.error("[shinobipay] intent belongs to another reference", { reference, id });
+        return { status: "pending" };
+      }
+
+      const state = String(json?.status ?? "").toLowerCase();
+      if (state && !["created", "requires_action", "processing", "succeeded", "failed", "unknown"].includes(state)) {
+        console.warn("[shinobipay] unmapped status", { reference, id, state });
+      }
+
+      // Pesewas. `unknown` falls through to pending with everything else.
+      const paid = Number(json?.amount) / 100;
+      return {
+        status: state === "succeeded" ? "confirmed" : state === "failed" ? "failed" : "pending",
+        paidAmount: Number.isFinite(paid) && paid > 0 ? paid : undefined,
+        paidCurrency: typeof json?.currency === "string" ? json.currency : undefined,
+      };
+    } catch {
+      return { status: "pending" };
+    }
+  },
+};
+
 const manual: GatewayAdapter = {
   id: "manual",
   label: "Mobile money transfer",
@@ -1128,6 +1312,7 @@ const ADAPTERS: Record<Gateway, GatewayAdapter> = {
   pycue,
   alphapay,
   opustack,
+  shinobipay,
   manual,
 };
 
