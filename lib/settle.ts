@@ -1,6 +1,7 @@
 import { db } from "./supabase";
 import { matchClock, scoreFromTimeline } from "./clock";
 import { fetchResults, attachCorners, type MatchResult } from "./results";
+import { fetchEspnResults, isEspnId } from "./espn";
 import { judge, CORNER_MARKETS } from "./judge";
 
 /**
@@ -38,6 +39,7 @@ type Leg = {
   market: string;
   outcome: string;
   result: string;
+  kickoff?: string | null;
 };
 
 /** A judged leg needs the market key as well as the outcome. */
@@ -66,13 +68,23 @@ export async function settleBets(opts: { userId?: string; force?: boolean } = {}
     return { ticketsChecked: 0, won: 0, lost: 0, stillPending: 0 };
   }
 
-  const { data: legs } = await supabase
+  // Kickoff is what finds a finished ESPN game on that day's scoreboard. A
+  // database that has not added the column yet still settles; it just cannot
+  // look those games up by date.
+  const betIds = tickets.map((t) => t.id);
+  const withKickoff = await supabase
     .from("bet_selections")
-    .select("id, bet_id, match_id, market, outcome, result")
-    .in(
-      "bet_id",
-      tickets.map((t) => t.id),
-    );
+    .select("id, bet_id, match_id, market, outcome, result, kickoff")
+    .in("bet_id", betIds);
+  let legs = withKickoff.data as Leg[] | null;
+  const err = withKickoff.error;
+  if (err && (err.message ?? "").includes("kickoff") && (err.code === "42703" || err.code === "PGRST204")) {
+    const without = await supabase
+      .from("bet_selections")
+      .select("id, bet_id, match_id, market, outcome, result")
+      .in("bet_id", betIds);
+    legs = without.data as Leg[] | null;
+  }
 
   if (!legs?.length) {
     return { ticketsChecked: tickets.length, won: 0, lost: 0, stillPending: tickets.length };
@@ -80,7 +92,11 @@ export async function settleBets(opts: { userId?: string; force?: boolean } = {}
 
   // Resolve every distinct match once, not once per leg.
   const matchIds = [...new Set(legs.map((l) => l.match_id))];
-  const results = await resolveResults(matchIds);
+  const kickoffs = new Map<string, string>();
+  for (const leg of legs) {
+    if (leg.kickoff && !kickoffs.has(leg.match_id)) kickoffs.set(leg.match_id, leg.kickoff);
+  }
+  const results = await resolveResults(matchIds, kickoffs);
 
   // Corner counts are a second upstream call, so they are only fetched for the
   // matches that actually have a corners leg riding on them.
@@ -89,7 +105,8 @@ export async function settleBets(opts: { userId?: string; force?: boolean } = {}
   );
   for (const id of needCorners) {
     const r = results.get(id);
-    if (r && !id.startsWith("cm_")) {
+    // ESPN has no corner counts, and its ids mean nothing to API-Football.
+    if (r && !id.startsWith("cm_") && !isEspnId(id)) {
       results.set(id, await attachCorners(id, r));
     }
   }
@@ -186,7 +203,7 @@ export async function settleBets(opts: { userId?: string; force?: boolean } = {}
  * hand-set result; upstream fixtures come from the real finished score. A match
  * that is absent from the map simply is not settleable yet.
  */
-async function resolveResults(matchIds: string[]): Promise<Resolved> {
+async function resolveResults(matchIds: string[], kickoffs: Map<string, string>): Promise<Resolved> {
   const supabase = db();
   const out: Resolved = new Map();
   if (!supabase) return out;
@@ -263,7 +280,28 @@ async function resolveResults(matchIds: string[]): Promise<Resolved> {
   }
 
   const fetchable = upstreamIds.filter((id) => !blocked.has(id));
-  const upstream = await fetchResults(fetchable);
+  // ESPN-fallback fixtures settle from ESPN's own scoreboard. Their ids are
+  // never sent to API-Football, where they would mean a different match.
+  const apiIds = fetchable.filter((id) => !isEspnId(id));
+  const espnDates = new Map<string, string>();
+  for (const id of fetchable) {
+    if (!isEspnId(id)) continue;
+    const iso = kickoffs.get(id);
+    if (iso) espnDates.set(id, iso);
+  }
+  const upstream = await fetchResults(apiIds);
+  const espn = await fetchEspnResults(espnDates);
+  for (const [id, score] of espn) {
+    upstream.set(id, {
+      home: score.home,
+      away: score.away,
+      htHome: null,
+      htAway: null,
+      cornersHome: null,
+      cornersAway: null,
+      finished: true,
+    });
+  }
 
   for (const id of fetchable) {
     const feed = upstream.get(id);

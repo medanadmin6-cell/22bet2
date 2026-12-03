@@ -1,4 +1,5 @@
 import { deriveMarkets } from "./odds";
+import { matchClock } from "./clock";
 import type { FeedMatch } from "./fixtures";
 
 /**
@@ -34,7 +35,10 @@ interface Side {
 }
 
 interface Competition {
-  status?: { displayClock?: string; type?: { name?: string; state?: string } };
+  status?: {
+    displayClock?: string;
+    type?: { name?: string; state?: string; completed?: boolean };
+  };
   venue?: { address?: { country?: string } };
   altGameNote?: string;
   competitors?: {
@@ -84,9 +88,10 @@ function toFeedMatch(ev: Event): FeedMatch | null {
   if (type === "STATUS_POSTPONED" || type === "STATUS_CANCELED") return null;
 
   const state = comp.status?.type?.state;
-  const isLive = state === "in";
+  const clock = matchClock(ev.date);
+  const isLive = state === "in" || (state !== "post" && clock.isLive);
   // A finished match is not bettable and does not belong on the board.
-  if (state === "post") return null;
+  if (state === "post" || clock.isOver) return null;
 
   const scoreHome = Number(home.score);
   const scoreAway = Number(away.score);
@@ -108,7 +113,7 @@ function toFeedMatch(ev: Event): FeedMatch | null {
     minuteLabel: isLive
       ? type === "STATUS_HALFTIME"
         ? "HT"
-        : (comp.status?.displayClock ?? "").trim() || "LIVE"
+        : (comp.status?.displayClock ?? "").trim() || clock.label || "LIVE"
       : "",
     scoreHome: isLive && Number.isFinite(scoreHome) ? scoreHome : null,
     scoreAway: isLive && Number.isFinite(scoreAway) ? scoreAway : null,
@@ -158,5 +163,64 @@ export async function fetchEspnFixtures(): Promise<FeedMatch[]> {
     console.info("[espn] serving fallback fixtures", out.length);
     cache = { at: Date.now(), value: out };
   }
+  return out;
+}
+
+export interface EspnScore {
+  home: number;
+  away: number;
+}
+
+/**
+ * Final scores for ESPN fixtures, for settlement.
+ *
+ * The bet stores the kickoff, so each match is read off that day's scoreboard
+ * — the same place a finished game stays after it has left the live board.
+ * Only a match ESPN marks completed, with both scores present, is returned.
+ * Anything less stays pending. Nothing is guessed.
+ */
+export async function fetchEspnResults(idToKickoff: Map<string, string>): Promise<Map<string, EspnScore>> {
+  const out = new Map<string, EspnScore>();
+  if (idToKickoff.size === 0) return out;
+
+  const byDate = new Map<string, Set<string>>();
+  for (const [full, iso] of idToKickoff) {
+    if (!isEspnId(full)) continue;
+    const date = (iso ?? "").slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) continue;
+    const set = byDate.get(date) ?? new Set<string>();
+    set.add(full.slice(ESPN_ID_PREFIX.length));
+    byDate.set(date, set);
+  }
+
+  for (const [date, rawIds] of byDate) {
+    try {
+      const res = await fetch(`${SCOREBOARD}?dates=${date.replace(/-/g, "")}&limit=300`, {
+        cache: "no-store",
+      });
+      if (!res.ok) continue;
+      const json = (await res.json()) as { events?: Event[] };
+      for (const ev of json.events ?? []) {
+        if (!rawIds.has(String(ev.id))) continue;
+        const comp = ev.competitions?.[0];
+        const type = comp?.status?.type;
+        if (!type?.completed || type.state !== "post") continue;
+        if (
+          type.name === "STATUS_POSTPONED" ||
+          type.name === "STATUS_CANCELED" ||
+          type.name === "STATUS_ABANDONED"
+        ) {
+          continue;
+        }
+        const home = Number(comp?.competitors?.find((c) => c.homeAway === "home")?.score);
+        const away = Number(comp?.competitors?.find((c) => c.homeAway === "away")?.score);
+        if (!Number.isFinite(home) || !Number.isFinite(away)) continue;
+        out.set(`${ESPN_ID_PREFIX}${ev.id}`, { home, away });
+      }
+    } catch (err) {
+      console.error("[espn] result", date, err);
+    }
+  }
+
   return out;
 }
