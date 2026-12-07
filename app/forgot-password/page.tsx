@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { getCountry } from "@/lib/countries";
+import { SUPPORT_TELEGRAM, SUPPORT_WHATSAPP } from "@/lib/support";
 import { CountryBar, PhoneField, PrimaryButton } from "@/components/AuthFields";
 
 /**
@@ -18,7 +19,6 @@ export default function ForgotPasswordPage() {
   const [sent, setSent] = useState(false);
 
   const country = getCountry(countryCode);
-  const whatsapp = process.env.NEXT_PUBLIC_SUPPORT_WHATSAPP;
 
   return (
     <div className="min-h-screen bg-[var(--bg)]">
@@ -33,12 +33,20 @@ export default function ForgotPasswordPage() {
               Our team will verify your number and reset the password for you. This is handled by a
               person, so it is not instant.
             </p>
-            {whatsapp && (
+            <a
+              href={SUPPORT_TELEGRAM}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="block rounded-[3px] bg-[var(--accent)] py-3.5 text-center text-[16px] font-medium text-[var(--accent-ink)]"
+            >
+              Message support on Telegram
+            </a>
+            {SUPPORT_WHATSAPP && (
               <a
-                href={`https://wa.me/${whatsapp.replace(/\D/g, "")}`}
+                href={SUPPORT_WHATSAPP}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="block rounded-[3px] bg-[var(--accent)] py-3.5 text-center text-[16px] font-medium text-[var(--accent-ink)]"
+                className="block rounded-[3px] py-3.5 text-center text-[16px] font-medium text-[var(--accent)] ring-1 ring-[var(--field-line)]"
               >
                 Message support on WhatsApp
               </a>

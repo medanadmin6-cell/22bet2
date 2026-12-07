@@ -16,6 +16,7 @@ import {
 import { useSession } from "@/lib/store";
 import { getCountry, formatMoney, localSignificant } from "@/lib/countries";
 import { alphapaySessionUrl } from "@/lib/alphapay-url";
+import { SUPPORT_TELEGRAM, SUPPORT_WHATSAPP } from "@/lib/support";
 
 type Rail = "momo" | "manual";
 
@@ -48,7 +49,6 @@ export default function DepositPage() {
   const country = player ? getCountry(player.country_code) : getCountry("GH");
   const phone = phoneEdit ?? player?.phone ?? "";
   const chosenNetwork = network ?? country.networks[0];
-  const whatsapp = process.env.NEXT_PUBLIC_SUPPORT_WHATSAPP;
 
   const value = Number(amount);
   const firstDeposit = country.minFirstDeposit;
@@ -437,16 +437,26 @@ export default function DepositPage() {
           </li>
         </ol>
 
-        {whatsapp && (
+        <div className="mx-4 mb-10 space-y-2">
           <a
-            href={`https://wa.me/${whatsapp.replace(/\D/g, "")}`}
+            href={SUPPORT_TELEGRAM}
             target="_blank"
             rel="noopener noreferrer"
-            className="mx-4 mb-10 block rounded py-3 text-center text-[12px] font-bold text-[var(--accent)] ring-1 ring-[var(--line)]"
+            className="block rounded py-3 text-center text-[12px] font-bold text-[var(--accent)] ring-1 ring-[var(--line)]"
           >
-            Payment problem? Chat on WhatsApp
+            Payment problem? Chat on Telegram
           </a>
-        )}
+          {SUPPORT_WHATSAPP && (
+            <a
+              href={SUPPORT_WHATSAPP}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="block rounded py-3 text-center text-[12px] font-bold text-[var(--accent)] ring-1 ring-[var(--line)]"
+            >
+              Payment problem? Chat on WhatsApp
+            </a>
+          )}
+        </div>
       </div>
     </div>
   );

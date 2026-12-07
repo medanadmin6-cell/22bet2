@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { X } from "lucide-react";
+import { SUPPORT_TELEGRAM, SUPPORT_WHATSAPP } from "@/lib/support";
 
 /**
  * Deactivation and reactivation. Both are operator actions — nothing here
@@ -10,7 +11,6 @@ import { X } from "lucide-react";
  */
 export default function AccountStatusPage() {
   const router = useRouter();
-  const whatsapp = process.env.NEXT_PUBLIC_SUPPORT_WHATSAPP;
 
   return (
     <div className="min-h-screen bg-[var(--bg)]">
@@ -43,19 +43,23 @@ export default function AccountStatusPage() {
             </p>
           </section>
 
-          {whatsapp ? (
+          <a
+            href={SUPPORT_TELEGRAM}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="block rounded-[3px] bg-[var(--accent)] py-3.5 text-center text-[16px] font-medium text-[var(--accent-ink)]"
+          >
+            Contact support on Telegram
+          </a>
+          {SUPPORT_WHATSAPP && (
             <a
-              href={`https://wa.me/${whatsapp.replace(/\D/g, "")}`}
+              href={SUPPORT_WHATSAPP}
               target="_blank"
               rel="noopener noreferrer"
-              className="block rounded-[3px] bg-[var(--accent)] py-3.5 text-center text-[16px] font-medium text-[var(--accent-ink)]"
+              className="block rounded-[3px] py-3.5 text-center text-[16px] font-medium text-[var(--accent)] ring-1 ring-[var(--field-line)]"
             >
-              Contact support
+              Contact support on WhatsApp
             </a>
-          ) : (
-            <p className="rounded-[3px] bg-[var(--field)] px-4 py-3.5 text-center text-[14px] text-[var(--text-muted)] ring-1 ring-[var(--field-line)]">
-              Support contact is not configured on this deployment.
-            </p>
           )}
 
           <Link href="/login" className="block py-2 text-center text-[15px] font-medium text-[var(--accent)]">

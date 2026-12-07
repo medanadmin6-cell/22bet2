@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { MessageCircle, X, ArrowLeft } from "lucide-react";
+import { SUPPORT_TELEGRAM, SUPPORT_WHATSAPP } from "@/lib/support";
 
 /**
  * The in-app support assistant.
@@ -22,7 +23,7 @@ const SCRIPT: { q: string; a: string }[] = [
   },
   {
     q: "My deposit has not shown up",
-    a: "Open your Account screen — that alone re-checks any payment that completed while you were away. If it is a manual deposit it stays pending until our team confirms it. Still stuck after 15 minutes? Message us on WhatsApp.",
+    a: "Open your Account screen — that alone re-checks any payment that completed while you were away. If it is a manual deposit it stays pending until our team confirms it. Still stuck after 15 minutes? Message our support team on Telegram.",
   },
   {
     q: "How does the welcome bonus work?",
@@ -41,7 +42,6 @@ const SCRIPT: { q: string; a: string }[] = [
 export function SupportChat() {
   const [open, setOpen] = useState(false);
   const [asked, setAsked] = useState<number | null>(null);
-  const whatsapp = process.env.NEXT_PUBLIC_SUPPORT_WHATSAPP;
 
   if (!open) {
     return (
@@ -97,9 +97,17 @@ export function SupportChat() {
         )}
       </div>
 
-      {whatsapp && (
+      <a
+        href={SUPPORT_TELEGRAM}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="border-t border-[var(--line)] py-2.5 text-center text-[12px] font-bold text-[var(--accent)]"
+      >
+        Chat with a person on Telegram
+      </a>
+      {SUPPORT_WHATSAPP && (
         <a
-          href={`https://wa.me/${whatsapp.replace(/\D/g, "")}`}
+          href={SUPPORT_WHATSAPP}
           target="_blank"
           rel="noopener noreferrer"
           className="border-t border-[var(--line)] py-2.5 text-center text-[12px] font-bold text-[var(--accent)]"

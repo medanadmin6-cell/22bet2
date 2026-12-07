@@ -45,10 +45,24 @@ export async function GET(req: Request) {
   const { data, error } = await query;
   if (error) return NextResponse.json({ error: "Could not load players" }, { status: 500 });
 
+  // The sub admin each player signed up under, so a search for a player also
+  // answers whose player they are.
+  const partnerIds = [...new Set((data ?? []).map((u) => u.referred_by).filter(Boolean))];
+  const partners = new Map<string, { id: string; name: string; referral_code: string; approved: boolean }>();
+  if (partnerIds.length) {
+    const { data: rows, error: partnerError } = await supabase
+      .from("sub_admins")
+      .select("id, name, referral_code, approved")
+      .in("id", partnerIds);
+    if (partnerError) return NextResponse.json({ error: "Could not load players" }, { status: 500 });
+    for (const row of rows ?? []) partners.set(row.id, row);
+  }
+
   let players = (data ?? []).map((u) => {
     const gate = checkWithdrawalGate(u, 0);
     return {
       ...u,
+      sub_admin: u.referred_by ? (partners.get(u.referred_by) ?? null) : null,
       gate: {
         progress: gate.progress,
         qualifies: qualifiesForApproval(u),

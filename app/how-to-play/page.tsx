@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Page } from "@/components/Shell";
 import { TIERS } from "@/lib/tiers";
+import { SUPPORT_TELEGRAM, SUPPORT_WHATSAPP } from "@/lib/support";
 
 export const metadata = { title: "How to play | 3btafric" };
 
@@ -12,8 +13,6 @@ export const metadata = { title: "How to play | 3btafric" };
  * could drift away from the platform.
  */
 export default function HowToPlayPage() {
-  const whatsapp = process.env.NEXT_PUBLIC_SUPPORT_WHATSAPP;
-
   return (
     <Page>
       <div className="px-4 py-4 md:mx-auto md:max-w-2xl md:px-5">
@@ -103,20 +102,26 @@ export default function HowToPlayPage() {
             The help button on any screen answers the common questions. For anything it cannot
             settle, reach a person:
           </p>
-          {whatsapp ? (
+          <div className="mt-2 flex flex-wrap gap-2">
             <a
-              href={`https://wa.me/${whatsapp.replace(/\D/g, "")}`}
+              href={SUPPORT_TELEGRAM}
               target="_blank"
               rel="noopener noreferrer"
-              className="mt-2 inline-block rounded bg-[var(--accent)] px-5 py-2.5 text-[13px] font-black text-[var(--accent-ink)]"
+              className="inline-block rounded bg-[var(--accent)] px-5 py-2.5 text-[13px] font-black text-[var(--accent-ink)]"
             >
-              Message us on WhatsApp
+              Message us on Telegram
             </a>
-          ) : (
-            <p className="text-[var(--text-faint)]">
-              A support line is not configured on this deployment yet.
-            </p>
-          )}
+            {SUPPORT_WHATSAPP && (
+              <a
+                href={SUPPORT_WHATSAPP}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-block rounded px-5 py-2.5 text-[13px] font-black text-[var(--accent)] ring-1 ring-[var(--line)]"
+              >
+                Message us on WhatsApp
+              </a>
+            )}
+          </div>
         </Section>
 
         <Section title="Playing responsibly">

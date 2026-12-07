@@ -7,10 +7,14 @@ import Image from "next/image";
  * vector gets you clean shapes and stops well short of looking like metal, and
  * this is a win screen, so it should look expensive.
  *
- * The source art arrived as a JPEG on white. `public/trophy.png` is that file
+ * The source art arrived as a JPEG on white. `public/trophy-22.png` is that file
  * keyed to transparency — the background flood-filled away from the edges so the
  * highlights inside the cup survive, and the near-white burst ramped to a soft
  * alpha so it fades into the dark instead of ending on a hard white edge.
+ *
+ * The cup carries the brand's "22": the mark the art shipped with was painted
+ * out and the number set in its place. The file name changed with it so no
+ * browser or image cache keeps serving the old cup.
  */
 const NATURAL_WIDTH = 700;
 const NATURAL_HEIGHT = 649;
@@ -28,7 +32,7 @@ export function Trophy({
 }) {
   return (
     <Image
-      src="/trophy.png"
+      src="/trophy-22.png"
       alt="Trophy"
       width={size}
       height={Math.round((size * NATURAL_HEIGHT) / NATURAL_WIDTH)}

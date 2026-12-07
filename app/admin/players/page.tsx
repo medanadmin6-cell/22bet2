@@ -15,6 +15,7 @@ interface Player {
   verification_step: number;
   withdrawal_approved: boolean;
   payout_number: string | null;
+  sub_admin: { id: string; name: string; referral_code: string; approved: boolean } | null;
   gate: { progress: { have: number; need: number; label: string }; qualifies: boolean; unlocked: boolean };
 }
 
@@ -93,7 +94,7 @@ export default function PlayersPage() {
         {busy && !data ? (
           <p className="p-6 text-[13px] text-[var(--text-muted)]">Loading…</p>
         ) : (
-          <Table head={["Player", "Balance", "Deposited", "Withdrawal gate", "Status", "Actions"]}>
+          <Table head={["Player", "Sub admin", "Balance", "Deposited", "Withdrawal gate", "Status", "Actions"]}>
             {(data?.players ?? []).map((p) => (
               <tr key={p.id}>
                 <td className="px-3 py-2">
@@ -101,6 +102,21 @@ export default function PlayersPage() {
                   <p className="text-[11px] text-[var(--text-faint)]">
                     {p.phone} · {p.country_code}
                   </p>
+                </td>
+                <td className="px-3 py-2">
+                  {p.sub_admin ? (
+                    <>
+                      <p className="font-semibold">{p.sub_admin.name}</p>
+                      <p className="text-[11px] text-[var(--text-faint)]">
+                        <span className="font-mono font-bold text-[var(--accent)]">
+                          {p.sub_admin.referral_code}
+                        </span>
+                        {p.sub_admin.approved ? "" : " · not approved"}
+                      </p>
+                    </>
+                  ) : (
+                    <span className="text-[var(--text-faint)]">None</span>
+                  )}
                 </td>
                 <td className="px-3 py-2 font-bold">{money(p.balance, p.currency)}</td>
                 <td className="px-3 py-2">{money(p.total_deposited, p.currency)}</td>
