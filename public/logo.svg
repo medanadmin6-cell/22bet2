@@ -28,4 +28,14 @@
         font-size="22" font-weight="800" letter-spacing="-0.6">
     <tspan fill="#F0F4F5">bet</tspan><tspan fill="#FF7070">afro</tspan>
   </text>
+
+  <!--
+    Christmas: a Santa hat hung on the stem of the "b". Seasonal, so it is one
+    group that can be deleted in January without touching the lockup.
+  -->
+  <g transform="rotate(-14 47 13)">
+    <path d="M41.5 12.5 C42 5 47 0.5 52 2 C55.5 3 57.5 6 58 9 C55.5 7 53.5 7.5 52.5 12.5 Z" fill="#E5283C"/>
+    <rect x="39.5" y="10.8" width="15" height="4.4" rx="2.2" fill="#FFFFFF"/>
+    <circle cx="58" cy="10" r="2.5" fill="#FFFFFF"/>
+  </g>
 </svg>
