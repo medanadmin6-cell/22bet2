@@ -1,14 +1,20 @@
 import type { Metadata, Viewport } from "next";
 import Script from "next/script";
-import { Roboto } from "next/font/google";
+import localFont from "next/font/local";
 import "./globals.css";
 import { WithdrawalIosBoot } from "@/components/withdrawal-ios-boot";
 
 // The reference build ships Roboto at these four weights; matching them keeps
-// the type colour of the board identical.
-const roboto = Roboto({
-  subsets: ["latin"],
-  weight: ["400", "500", "700", "900"],
+// the type colour of the board identical. The files live in the repo (latin
+// subset) rather than coming from next/font/google, which downloads them at
+// build time and fails the whole build when the host cannot reach Google.
+const roboto = localFont({
+  src: [
+    { path: "./fonts/roboto-latin-400.woff2", weight: "400", style: "normal" },
+    { path: "./fonts/roboto-latin-500.woff2", weight: "500", style: "normal" },
+    { path: "./fonts/roboto-latin-700.woff2", weight: "700", style: "normal" },
+    { path: "./fonts/roboto-latin-900.woff2", weight: "900", style: "normal" },
+  ],
   variable: "--font-roboto",
   display: "swap",
 });
