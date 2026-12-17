@@ -1528,7 +1528,27 @@ function paymultiFailureMessage(code: string): string {
 
 // ------------------------------------------------------------------ PotPay
 
-const POTPAY_BASE = "https://api.potpay.online/api";
+/**
+ * PotPay now trades as Velora and moved its API here. The address it launched
+ * on, api.potpay.online, was retired and answers nothing. POTPAY_API_BASE
+ * overrides this if they move again: `/api` once, no trailing slash.
+ */
+function potpayBase(): string {
+  return (env("POTPAY_API_BASE") ?? "https://elsemat.marketpaygh.online/api").replace(/\/+$/, "");
+}
+
+/**
+ * What PotPay said was wrong, in a form fit to show a player. Their errors
+ * arrive as `{ error: { message } }` or `{ detail }`.
+ */
+function potpayMessage(json: Record<string, unknown> | null): string {
+  const error = json?.error;
+  const raw =
+    error && typeof error === "object"
+      ? (error as Record<string, unknown>).message
+      : (error ?? json?.detail ?? json?.message);
+  return typeof raw === "string" ? raw.replace(/sk_(?:live|test)_\w+/gi, "").trim().slice(0, 200) : "";
+}
 
 /** What their rail takes in one GHS collection: whole cedis, 5 to 1,500. */
 export const POTPAY_MIN = 5;
@@ -1543,8 +1563,8 @@ function potpayBody(json: Record<string, unknown> | null): Record<string, unknow
 }
 
 /**
- * PotPay (https://potpay.online/docs): Ghana mobile money behind a hosted
- * checkout with an SMS code.
+ * PotPay, now Velora: Ghana mobile money behind a hosted checkout with an
+ * SMS code.
  *
  * What in their API shapes this adapter:
  *
@@ -1585,7 +1605,7 @@ const potpay: GatewayAdapter = {
     }
 
     try {
-      const res = await fetch(`${POTPAY_BASE}/payments/initialize/`, {
+      const res = await fetch(`${potpayBase()}/payments/initialize/`, {
         method: "POST",
         headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -1600,29 +1620,33 @@ const potpay: GatewayAdapter = {
           callback_url: `${origin.origin}/api/deposits/potpay`,
         }),
         cache: "no-store",
-        signal: AbortSignal.timeout(25_000),
+        // They ask for up to a minute: the call sends the SMS before answering.
+        signal: AbortSignal.timeout(60_000),
       });
 
       const json = (await res.json().catch(() => null)) as Record<string, unknown> | null;
       const data = potpayBody(json);
       const checkout = typeof data.checkout_url === "string" ? data.checkout_url : "";
+      const said = potpayMessage(json);
 
+      // A refusal can still carry a checkout_url, so the status decides first.
       if (!res.ok || !/^https:\/\//.test(checkout)) {
-        console.error("[potpay] start refused", {
-          reference,
-          status: res.status,
-          message: json?.message ?? json?.detail ?? json?.error,
-        });
+        console.error("[potpay] start refused", { reference, status: res.status, message: said });
         // A bad key, or the account, domain or collections not approved: the
         // operator's to fix, not something the player did.
         if (res.status === 401 || res.status === 403) {
           return { ok: false, error: "Deposits are being set up. Please try again shortly." };
         }
+        // Their own words for a bad number or amount, or a cooldown: these are
+        // the player's to act on, and theirs say what to change.
         if (res.status === 429) {
-          return { ok: false, error: "Too many attempts. Wait a minute, then try again." };
+          return { ok: false, error: said || "Too many attempts. Wait a minute, then try again." };
         }
         if (res.status === 400) {
-          return { ok: false, error: "That mobile money number or amount was not accepted. Check them and try again." };
+          return {
+            ok: false,
+            error: said || "That mobile money number or amount was not accepted. Check them and try again.",
+          };
         }
         return { ok: false, error: "The payment service is busy. Please try again in a minute." };
       }
@@ -1641,7 +1665,7 @@ const potpay: GatewayAdapter = {
     if (!key) return { status: "pending" };
 
     try {
-      const res = await fetch(`${POTPAY_BASE}/payments/verify/${encodeURIComponent(reference)}/`, {
+      const res = await fetch(`${potpayBase()}/payments/verify/${encodeURIComponent(reference)}/`, {
         headers: { Authorization: `Bearer ${key}` },
         cache: "no-store",
         signal: AbortSignal.timeout(15_000),
