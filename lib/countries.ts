@@ -51,14 +51,15 @@ const BASE: Record<string, CountryConfig> = {
     currencySymbol: "GH₵",
     dialCode: "233",
     phoneDigits: 9,
-    gateway: "paymulti",
+    gateway: "potpay",
     payoutRail: "mobile",
     // Ghana collects no KYC value at sign-up; identity is carried by the
     // mobile-money number, which is already name-verified by the network.
     kyc: [],
     minFirstDeposit: 200,
     minDeposit: 200,
-    maxDeposit: 50000,
+    // PotPay takes no more than GH₵1,500 in one collection.
+    maxDeposit: 1500,
     verificationAmount: 300,
     // Six, not five: the sixth is the last deposit a player makes before the
     // operator can verify and approve their withdrawal.
