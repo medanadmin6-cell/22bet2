@@ -15,6 +15,7 @@ export type Gateway =
   | "opustack"
   | "shinobipay"
   | "paymulti"
+  | "potpay"
   | "manual";
 
 export type KycKind = "bvn" | "nin" | "national_id";

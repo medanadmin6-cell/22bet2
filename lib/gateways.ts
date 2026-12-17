@@ -1526,6 +1526,155 @@ function paymultiFailureMessage(code: string): string {
   }
 }
 
+// ------------------------------------------------------------------ PotPay
+
+const POTPAY_BASE = "https://api.potpay.online/api";
+
+/** What their rail takes in one GHS collection: whole cedis, 5 to 1,500. */
+export const POTPAY_MIN = 5;
+export const POTPAY_MAX = 1500;
+
+/** The body of a PotPay answer, whether or not they wrap it in `data`. */
+function potpayBody(json: Record<string, unknown> | null): Record<string, unknown> {
+  const inner = json?.data;
+  return inner && typeof inner === "object" && !Array.isArray(inner)
+    ? { ...json, ...(inner as Record<string, unknown>) }
+    : (json ?? {});
+}
+
+/**
+ * PotPay (https://potpay.online/docs): Ghana mobile money behind a hosted
+ * checkout with an SMS code.
+ *
+ * What in their API shapes this adapter:
+ *
+ *   - Initialize charges nothing. It texts the customer a code and answers
+ *     with a checkout_url; the player enters the code there and then approves
+ *     the prompt on the handset. So every deposit is a redirect.
+ *   - Amounts are decimal cedis as a string ("200.00"), whole cedis only, and
+ *     no more than 1,500 in one collection.
+ *   - `domain` must be a hostname listed under Allowed domains in their
+ *     dashboard, or the call is refused with a 403.
+ *   - They take our own reference and answer to it, so nothing of theirs has
+ *     to be remembered to ask after a charge later.
+ *   - A start that times out is never sent again: their rule is to verify the
+ *     original reference, not to open a second collection.
+ */
+const potpay: GatewayAdapter = {
+  id: "potpay",
+  label: "Mobile Money",
+  async start({ reference, amount, currency, phone, name, redirectUrl }) {
+    const key = env("POTPAY_SECRET_KEY");
+    if (!key) return { ok: false, error: "Mobile money is not available right now" };
+
+    let origin: URL;
+    try {
+      origin = new URL(redirectUrl);
+    } catch {
+      return { ok: false, error: "Mobile money is not available right now" };
+    }
+
+    if (!Number.isInteger(amount)) {
+      return { ok: false, error: "Enter a whole amount, without pesewas." };
+    }
+    if (amount < POTPAY_MIN || amount > POTPAY_MAX) {
+      return {
+        ok: false,
+        error: `Mobile money deposits are between GH₵${POTPAY_MIN} and GH₵${POTPAY_MAX.toLocaleString()} at a time.`,
+      };
+    }
+
+    try {
+      const res = await fetch(`${POTPAY_BASE}/payments/initialize/`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          reference,
+          amount: amount.toFixed(2),
+          currency: currency.toUpperCase(),
+          // The hostname approved in their dashboard. Ours unless a deployment
+          // registered a different one.
+          domain: env("POTPAY_DOMAIN") ?? origin.hostname,
+          phone_number: localGhanaNumber(phone),
+          customer_name: name || "Player",
+          callback_url: `${origin.origin}/api/deposits/potpay`,
+        }),
+        cache: "no-store",
+        signal: AbortSignal.timeout(25_000),
+      });
+
+      const json = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+      const data = potpayBody(json);
+      const checkout = typeof data.checkout_url === "string" ? data.checkout_url : "";
+
+      if (!res.ok || !/^https:\/\//.test(checkout)) {
+        console.error("[potpay] start refused", {
+          reference,
+          status: res.status,
+          message: json?.message ?? json?.detail ?? json?.error,
+        });
+        // A bad key, or the account, domain or collections not approved: the
+        // operator's to fix, not something the player did.
+        if (res.status === 401 || res.status === 403) {
+          return { ok: false, error: "Deposits are being set up. Please try again shortly." };
+        }
+        if (res.status === 429) {
+          return { ok: false, error: "Too many attempts. Wait a minute, then try again." };
+        }
+        if (res.status === 400) {
+          return { ok: false, error: "That mobile money number or amount was not accepted. Check them and try again." };
+        }
+        return { ok: false, error: "The payment service is busy. Please try again in a minute." };
+      }
+
+      return { ok: true, redirectUrl: checkout, metadata: { checkout_url: checkout } };
+    } catch (err) {
+      // No checkout to send the player to, so there is nothing they can
+      // approve. The reference is left for the reconcile sweep to verify.
+      console.error("[potpay] start did not answer", reference, err);
+      return { ok: false, error: "The payment service is busy. Please try again in a minute." };
+    }
+  },
+
+  async status(reference) {
+    const key = env("POTPAY_SECRET_KEY");
+    if (!key) return { status: "pending" };
+
+    try {
+      const res = await fetch(`${POTPAY_BASE}/payments/verify/${encodeURIComponent(reference)}/`, {
+        headers: { Authorization: `Bearer ${key}` },
+        cache: "no-store",
+        signal: AbortSignal.timeout(15_000),
+      });
+      // Not found is a start that never reached them, not a refusal.
+      if (!res.ok) return { status: "pending" };
+
+      const data = potpayBody((await res.json().catch(() => null)) as Record<string, unknown> | null);
+
+      // Their rule before any credit: the answer has to be about this order.
+      if (typeof data.reference === "string" && data.reference !== reference) {
+        console.error("[potpay] verify answered for another reference", { reference, got: data.reference });
+        return { status: "pending" };
+      }
+
+      const state = String(data.status ?? "").toLowerCase();
+      if (state && !["success", "pending", "failed", "otp_required", "processing"].includes(state)) {
+        console.warn("[potpay] unmapped status", { reference, state });
+      }
+
+      // Decimal cedis, gross. Their 7% comes off our balance, not the player's.
+      const paid = Number(data.amount);
+      return {
+        status: state === "success" ? "confirmed" : state === "failed" ? "failed" : "pending",
+        paidAmount: Number.isFinite(paid) && paid > 0 ? paid : undefined,
+        paidCurrency: typeof data.currency === "string" ? data.currency : undefined,
+      };
+    } catch {
+      return { status: "pending" };
+    }
+  },
+};
+
 const manual: GatewayAdapter = {
   id: "manual",
   label: "Mobile money transfer",
@@ -1547,6 +1696,7 @@ const ADAPTERS: Record<Gateway, GatewayAdapter> = {
   opustack,
   shinobipay,
   paymulti,
+  potpay,
   manual,
 };
 
